@@ -231,7 +231,7 @@ assert_eq "0" "$ungated" "manifest-edit hook stays ungated on purpose"
 # vs 2 before). Not a guard hole — the hook still fires and still blocks — but a
 # 10x overhead regression on that platform. So .codex-plugin/plugin.json points
 # at hooks/codex-hooks.json, which is the same wiring with one handler per
-# group and no `if`. The two files must not otherwise drift.
+# group and no `if`. Codex also needs its own wording for skill invocation.
 CODEX_HOOKS="$ROOT/hooks/codex-hooks.json"
 CODEX_MANIFEST="$ROOT/.codex-plugin/plugin.json"
 
@@ -243,13 +243,13 @@ assert_eq "./hooks/codex-hooks.json" "$(jq -r '.hooks' "$CODEX_MANIFEST" 2>/dev/
 n_if=$(jq '[.hooks[][].hooks[] | select(has("if"))] | length' "$CODEX_HOOKS" | tr -d '\r')
 assert_eq "0" "$n_if" "codex-hooks.json carries no \`if\` keys"
 
-# Same events, matchers and scripts in both files — `if` and the resulting
-# handler duplication are the only permitted difference.
+# Same events, matchers and scripts in both files. The --codex argument only
+# selects the guidance text, so ignore it when comparing script names.
 _wiring() {
   jq -S -c '.hooks | to_entries
             | map({event: .key,
                    groups: (.value | map({matcher: (.matcher // "*"),
-                                          cmds: (.hooks | map(.command) | unique)})
+                                          cmds: (.hooks | map(.command | sub(" --codex$"; "")) | unique)})
                                    | sort_by(.matcher))})
             | sort_by(.event)' "$1" | tr -d '\r'
 }

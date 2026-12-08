@@ -50,8 +50,8 @@ class SecurityEngineTests(unittest.TestCase):
             result = module.run(list(args))
         return result, output.getvalue()
 
-    def clean_npm(self):
-        return subprocess.CompletedProcess([], 0, json.dumps({'auditReportVersion': 2, 'vulnerabilities': {}, 'metadata': {'vulnerabilities': {'info': 0, 'low': 0, 'moderate': 0, 'high': 0, 'critical': 0, 'total': 0}, 'dependencies': {'total': 2}}}), '')
+    def clean_npm(self, total=2):
+        return subprocess.CompletedProcess([], 0, json.dumps({'auditReportVersion': 2, 'vulnerabilities': {}, 'metadata': {'vulnerabilities': {'info': 0, 'low': 0, 'moderate': 0, 'high': 0, 'critical': 0, 'total': 0}, 'dependencies': {'total': total}}}), '')
 
     def providers(self, module, request=None, npm=None):
         def default_request(url, body=None):
@@ -400,6 +400,70 @@ class SecurityEngineTests(unittest.TestCase):
         data['packages']['node_modules/transitive'] = data['packages'].pop('node_modules/direct/node_modules/transitive')
         lock.write_text(json.dumps(data))
         self.assertEqual(self.command(module, 'audit', str(self.root))[0], 0)
+
+    def test_absent_optional_peer_can_be_audited_and_installed_peer_is_scanned(self):
+        self.project()
+        module = self.engine()
+        self.providers(module)
+        lock = self.root / 'package-lock.json'
+        data = json.loads(lock.read_text())
+        direct = data['packages']['node_modules/direct']
+        direct['peerDependencies'] = {'optional-peer': '3.0.0'}
+        direct['peerDependenciesMeta'] = {'optional-peer': {'optional': True}}
+        lock.write_text(json.dumps(data))
+
+        code, out = self.command(module, 'audit', str(self.root))
+        self.assertEqual(code, 0, out)
+        queries = module.request_json.call_args.args[1]['queries']
+        self.assertEqual({q['package']['name'] for q in queries}, {'direct', 'transitive'})
+
+        data['packages']['node_modules/optional-peer'] = {
+            'version': '3.0.0',
+            'resolved': 'https://registry.npmjs.org/optional-peer/-/optional-peer-3.0.0.tgz',
+        }
+        lock.write_text(json.dumps(data))
+        module.subprocess.run.return_value = self.clean_npm(total=3)
+        code, out = self.command(module, 'audit', str(self.root))
+        self.assertEqual(code, 0, out)
+        queries = module.request_json.call_args.args[1]['queries']
+        self.assertIn(('optional-peer', '3.0.0'), {(q['package']['name'], q['version']) for q in queries})
+
+    def test_missing_required_peer_keeps_audit_incomplete(self):
+        self.project()
+        module = self.engine()
+        self.providers(module)
+        lock = self.root / 'package-lock.json'
+        data = json.loads(lock.read_text())
+        direct = data['packages']['node_modules/direct']
+        direct['peerDependencies'] = {'required-peer': '3.0.0'}
+        direct['peerDependenciesMeta'] = {'required-peer': {'optional': False}}
+        lock.write_text(json.dumps(data))
+
+        code, out = self.command(module, 'audit', str(self.root))
+        self.assertEqual(code, 2, out)
+        self.assertIn('unresolved peerDependencies required-peer at node_modules/direct', out)
+        module.request_json.assert_not_called()
+
+    def test_absent_root_peer_must_be_optional_in_manifest_and_lock(self):
+        self.project()
+        module = self.engine()
+        self.providers(module)
+        lock = self.root / 'package-lock.json'
+        manifest = self.root / 'package.json'
+        data = json.loads(lock.read_text())
+        root_package = data['packages']['']
+        root_package['peerDependencies'] = {'optional-peer': '3.0.0'}
+        root_package['peerDependenciesMeta'] = {'optional-peer': {'optional': True}}
+        lock.write_text(json.dumps(data))
+        manifest.write_text(json.dumps(root_package))
+
+        code, out = self.command(module, 'audit', str(self.root))
+        self.assertEqual(code, 0, out)
+
+        manifest.write_text(json.dumps({**root_package, 'peerDependenciesMeta': {}}))
+        code, out = self.command(module, 'audit', str(self.root))
+        self.assertEqual(code, 2, out)
+        self.assertIn('dependency optional-peer missing from lock packages', out)
 
     def test_lock_identity_cannot_override_installed_package_name(self):
         self.project()
