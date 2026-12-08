@@ -1,0 +1,1 @@
+These files are parser test inputs. Keep their package-manager filenames for tests that dispatch by filename. This directory puts the inputs beyond the four-level manifest scan from the repository root.

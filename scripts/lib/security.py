@@ -146,6 +146,12 @@ def dependency_location(nodes, location, name):
         current = current.rsplit('/node_modules/', 1)[0] if '/node_modules/' in current else ''
 
 
+def is_optional_peer(entry, name):
+    metadata = object_value(entry.get('peerDependenciesMeta', {}), 'peerDependenciesMeta')
+    peer = object_value(metadata.get(name, {}), f'peerDependenciesMeta {name}')
+    return peer.get('optional') is True
+
+
 def locked_packages(root, manifest, proposed=None):
     """Return every registry node; unsupported provenance never disappears."""
     directory = manifest.parent
@@ -173,9 +179,11 @@ def locked_packages(root, manifest, proposed=None):
         for name, selected in declared.items():
             if not PACKAGE.fullmatch(name) or not registry_selector(selected):
                 raise ValueError(f'incomplete security coverage: unsupported dependency source {name}')
-            # Peer packages can be absent when optional; absence is coverage unknown.
-            if 'node_modules/' + name not in nodes:
-                raise ValueError(f'incomplete security coverage: dependency {name} missing from lock packages')
+            if 'node_modules/' + name in nodes:
+                continue
+            if kind == 'peerDependencies' and is_optional_peer(data, name) and is_optional_peer(lock_root, name):
+                continue
+            raise ValueError(f'incomplete security coverage: dependency {name} missing from lock packages')
     result = []
     for location, value in nodes.items():
         if location == '':
@@ -201,8 +209,11 @@ def locked_packages(root, manifest, proposed=None):
             for name, selected in declared.items():
                 if not PACKAGE.fullmatch(name) or not registry_selector(selected):
                     raise ValueError(f'incomplete security coverage: unsupported transitive dependency source {name} at {location}')
-                if dependency_location(nodes, location, name) is None:
-                    raise ValueError(f'incomplete security coverage: unresolved {kind} {name} at {location or "root"}')
+                if dependency_location(nodes, location, name) is not None:
+                    continue
+                if kind == 'peerDependencies' and is_optional_peer(entry, name):
+                    continue
+                raise ValueError(f'incomplete security coverage: unresolved {kind} {name} at {location or "root"}')
     return result
 
 

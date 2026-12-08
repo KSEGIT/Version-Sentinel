@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Strict validators remain useful for CLI/CI; hook output has no denial authority.
 vs_action_hint() {
-  printf ' (Claude/Kimi: /version-sentinel:%s; Codex: $version-sentinel:%s skill; Copilot CLI/Zed: %s skill)' "$1" "$1" "$1"
+  if [[ "$2" == --codex ]]; then
+    printf '$version-sentinel:%s%s' "$1" "$3"
+    return
+  fi
+  printf '/%s%s (Claude/Kimi: /version-sentinel:%s; Codex: $version-sentinel:%s skill; Copilot CLI/Zed: %s skill)' "$1" "$3" "$1" "$1" "$1"
 }
 
 vs_advisory_message() {
@@ -111,17 +115,17 @@ vs_advisory_hook() {
         esac
       done <<< "$diagnostics"
       if [[ "$current_audit" -eq 1 ]]; then
-        guidance+=" Use /vs-refresh for project audit and security evidence$(vs_action_hint vs-refresh)."
+        guidance+=" Use $(vs_action_hint vs-refresh "$mode" ' for project audit and security evidence')."
       fi
       if [[ "$diagnostics" == *"$candidate_diagnostic"* ]]; then
-        guidance+=" Use /vs-refresh after dependency changes to audit the resolved tree$(vs_action_hint vs-refresh)."
+        guidance+=" Use $(vs_action_hint vs-refresh "$mode" ' after dependency changes to audit the resolved tree')."
       fi
       case "$diagnostics" in
         *'No fresh successful online version check'*|*'No explicit registry version was provided'*)
-          guidance+=" Use /vs-record for an individual package check$(vs_action_hint vs-record)." ;;
+          guidance+=" Use $(vs_action_hint vs-record "$mode" ' for an individual package check')." ;;
       esac
       if [[ -z "$guidance" ]]; then
-        guidance=" Use /vs-refresh for project audit and security evidence$(vs_action_hint vs-refresh), or /vs-record for an individual package check$(vs_action_hint vs-record)."
+        guidance=" Use $(vs_action_hint vs-refresh "$mode" ' for project audit and security evidence'), or $(vs_action_hint vs-record "$mode" ' for an individual package check')."
       fi
       warning+="$guidance"
     fi

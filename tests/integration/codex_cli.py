@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Run the real Codex CLI against a local, scripted Responses API.
 
-No hosted model or credentials are used. The fixture supplies only model output;
-Codex itself loads the plugin, dispatches apply_patch, and runs the real hooks.
+No hosted model or credentials are used. The fixture supplies model output.
+Codex loads the plugin, dispatches tools, and runs the real hooks.
 """
 import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -31,9 +32,7 @@ class Fixture(BaseHTTPRequestHandler):
             return
         turn = len(self.server.requests)
         if turn == 1:
-            self.server.prepare(body['client_metadata']['session_id'])
-            item = {'id': 'tool-1', 'type': 'custom_tool_call', 'status': 'completed',
-                    'call_id': 'patch-1', 'name': 'apply_patch', 'input': PATCH}
+            item = self.server.tool_call(body)
         else:
             item = {'id': 'msg-1', 'type': 'message', 'role': 'assistant',
                     'status': 'completed', 'content': [{'type': 'output_text', 'text': 'Done.'}]}
@@ -66,14 +65,16 @@ def command(args, *, cwd, env, output, timeout=60):
     return result
 
 
-def run_case(base, name, enabled, recorded=False):
+def run_case(base, name, enabled, recorded=False, refresh=False):
     case = base / name
     case.mkdir()
     home = case / 'codex-home'
     home.mkdir()
     project = case / 'project'
     project.mkdir()
-    (project / 'package.json').write_text('{"name":"cli-smoke","dependencies":{}}\n')
+    dependencies = {'lodash': '4.17.20'} if refresh else {}
+    manifest = json.dumps({'name': 'cli-smoke', 'dependencies': dependencies}, separators=(',', ':')) + '\n'
+    (project / 'package.json').write_text(manifest)
     env = {key: os.environ[key] for key in ('PATH', 'SYSTEMROOT', 'WINDIR', 'TMPDIR', 'TEMP', 'TMP') if key in os.environ}
     env.update(HOME=str(home), USERPROFILE=str(home))
     env.update(VS_SESSION_ID=str(uuid.uuid4()), CODEX_HOME=str(home), OPENAI_API_KEY='local-fixture-not-a-real-key',
@@ -133,7 +134,8 @@ hooks = true
                 cwd=project, env=env, output=case / 'registry-setup')
         env['PATH'] = str(case / 'registry-bin') + os.pathsep + env['PATH']
         env.update(VS_ETAG_DISABLE='1', VS_REGISTRY_RETRIES='1')
-        def prepare(session_id):
+        def prepare_patch(body):
+            session_id = body['client_metadata']['session_id']
             env['VS_SESSION_ID'] = session_id
             command(['bash', str(ROOT / 'scripts/check-versions.sh')],
                     cwd=project, env=env, output=case / 'audit')
@@ -152,15 +154,31 @@ hooks = true
                 assert validation.returncode == 2, f'{name}: expected missing-record diagnostic'
                 assert 'Package: lodash (npm). Version: 4.17.21.' in validation.stderr, f'{name}: wrong validation cause'
                 assert 'No fresh successful online version check on record' in validation.stderr, f'{name}: wrong validation cause'
-        server.prepare = prepare
+            return {'id': 'tool-1', 'type': 'custom_tool_call', 'status': 'completed',
+                    'call_id': 'patch-1', 'name': 'apply_patch', 'input': PATCH}
+
         if enabled:
             command(['codex', 'plugin', 'marketplace', 'add', str(ROOT), '--json'],
                     cwd=project, env=env, output=case / 'marketplace')
             command(['codex', 'plugin', 'add', 'version-sentinel@version-sentinel-marketplace', '--json'],
                     cwd=project, env=env, output=case / 'install')
+        if refresh:
+            skill, = (home / 'plugins/cache').glob('*/*/*/skills/vs-refresh/SKILL.md')
+            script = skill.parents[2] / 'scripts/vs-refresh.sh'
+            assert script.is_file(), 'refresh script is missing from the installed plugin'
+            def refresh_tool_call(_body):
+                return {'id': 'tool-1', 'type': 'function_call', 'status': 'completed',
+                        'call_id': 'refresh-1', 'name': 'exec_command',
+                        'arguments': json.dumps({'cmd': shlex.join(['bash', str(script)]),
+                                                 'workdir': str(project), 'login': False})}
+            server.tool_call = refresh_tool_call
+            prompt = '$version-sentinel:vs-refresh'
+        else:
+            server.tool_call = prepare_patch
+            prompt = 'Add lodash version 4.17.21 to package.json using apply_patch.'
         result = command(['codex', 'exec', '--json', '--skip-git-repo-check',
                           '--trust', '--dangerously-bypass-hook-trust', '--sandbox', 'workspace-write',
-                          'Add lodash version 4.17.21 to package.json using apply_patch.'],
+                          prompt],
                          cwd=project, env=env, output=case / 'cli')
     finally:
         server.shutdown()
@@ -168,6 +186,20 @@ hooks = true
         thread.join()
         (case / 'requests.json').write_text(json.dumps(server.requests, indent=2))
     assert len(server.requests) == 2, f'{name}: expected tool turn and completion'
+    if refresh:
+        context = '\n'.join(item.get('text', '') for message in server.requests[0]['input']
+                            for item in message.get('content', []))
+        assert '- version-sentinel:vs-refresh:' in context, 'Codex did not discover the refresh skill'
+        assert '<skill>\n<name>version-sentinel:vs-refresh</name>' in context, 'Codex did not load the explicitly invoked skill'
+        assert 'Use $version-sentinel:vs-refresh for an optional online dependency audit' in context
+        assert 'Use /vs-refresh for an optional online dependency audit' not in context
+        evidence = json.loads((project / '.version-sentinel/audit.json').read_text())
+        assert evidence['status'] == 'complete' and Path(evidence['root']) == project
+        assert evidence['required'] == ['package.json'] and 'DRIFT' in result.stdout
+        assert 'audit completed' in result.stdout and 'expires ' in result.stdout
+        assert (project / 'package.json').read_text() == manifest
+        print(f'{name}: installed skill was discovered and its refresh command saved audit evidence')
+        return
     assert json.loads((project / 'package.json').read_text())['dependencies'] == {'lodash': '4.17.21'}, f'{name}: real edit did not execute'
     traces = [json.loads(path.read_text()) for path in trace_dir.glob('hook-*.json')]
     prehooks = [trace for trace in traces if trace['script'] == 'detect-manifest-edit.sh']
@@ -192,6 +224,7 @@ def main():
     run_case(output, 'without-plugin', False)
     run_case(output, 'with-plugin', True)
     run_case(output, 'recorded', True, recorded=True)
+    run_case(output, 'refresh', True, refresh=True)
 
 
 if __name__ == '__main__':
