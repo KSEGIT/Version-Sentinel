@@ -55,6 +55,8 @@ for field in ('commands', 'agents'):
 for skill in ('version-sentinel', 'audit-dependencies', 'vs-refresh', 'check-versions', 'vs-record'):
     assert (bundle / manifest['skills'] / skill / 'SKILL.md').is_file(), skill
 hooks = json.loads((bundle / 'hooks/hooks.json').read_text())['hooks']
+assert [group.get('matcher') for group in hooks['SessionStart']] == ['startup'], (
+    'the startup advisory must run only for new Claude sessions')
 for groups in hooks.values():
     for group in groups:
         for hook in group['hooks']:
