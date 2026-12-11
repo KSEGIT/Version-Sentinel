@@ -231,7 +231,7 @@ assert_eq "0" "$ungated" "manifest-edit hook stays ungated on purpose"
 # vs 2 before). Not a guard hole — the hook still fires and still blocks — but a
 # 10x overhead regression on that platform. So .codex-plugin/plugin.json points
 # at hooks/codex-hooks.json, which is the same wiring with one handler per
-# group and no `if`. The two files must not otherwise drift.
+# group and no `if`. Claude also limits its advisory to new sessions.
 CODEX_HOOKS="$ROOT/hooks/codex-hooks.json"
 CODEX_MANIFEST="$ROOT/.codex-plugin/plugin.json"
 
@@ -243,10 +243,13 @@ assert_eq "./hooks/codex-hooks.json" "$(jq -r '.hooks' "$CODEX_MANIFEST" 2>/dev/
 n_if=$(jq '[.hooks[][].hooks[] | select(has("if"))] | length' "$CODEX_HOOKS" | tr -d '\r')
 assert_eq "0" "$n_if" "codex-hooks.json carries no \`if\` keys"
 
-# Same events, matchers and scripts in both files — `if` and the resulting
-# handler duplication are the only permitted difference.
+# The Claude bundle test checks its startup matcher. Codex runs the advisory
+# for every SessionStart source. Compare the command wiring for both.
+codex_start_matchers=$(jq -c '[.hooks.SessionStart[] | .matcher // "*"]' "$CODEX_HOOKS" | tr -d '\r')
+assert_eq '["*"]' "$codex_start_matchers" "Codex advisory runs for every SessionStart source"
+
 _wiring() {
-  jq -S -c '.hooks | to_entries
+  jq -S -c '.hooks | .SessionStart[] |= del(.matcher) | to_entries
             | map({event: .key,
                    groups: (.value | map({matcher: (.matcher // "*"),
                                           cmds: (.hooks | map(.command) | unique)})
@@ -254,7 +257,7 @@ _wiring() {
             | sort_by(.event)' "$1" | tr -d '\r'
 }
 assert_eq "$(_wiring "$CODEX_HOOKS")" "$(_wiring "$HOOKS")" \
-  "codex-hooks.json wires the same events/matchers/scripts as hooks.json"
+  "Codex and Claude hook wiring matches apart from the SessionStart matcher"
 
 # _wiring uses `unique`, so a DUPLICATED handler would compare equal. Codex runs
 # every handler in a group, so a duplicate there is exactly the 10x-spawn
