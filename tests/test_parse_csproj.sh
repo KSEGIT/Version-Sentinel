@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 VS_TEST_NAME="parse-csproj"
-FIXTURES="$(dirname "$0")/fixtures"
+FIXTURES="$(dirname "$0")/fixtures/parser/manifests"
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$(dirname "$0")/assert.sh"
 source "$SCRIPT_DIR/scripts/lib/parse-manifest.sh"

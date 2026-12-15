@@ -92,6 +92,28 @@ assert_contains "$(cat "$VS_TMPDIR/error")" 'audit failed' 'refresh preserves au
 [[ "$output" != *'expires'* && "$output" != *'audit completed'* ]] || _fail "failed refresh claimed success: $output"
 assert_eq pending "$(jq -r .status "$state")" 'failed refresh leaves unsuccessful evidence'
 
+# Audit the actual manifest layout without writing evidence into the checkout.
+checkout="$VS_TMPDIR/checkout"
+mkdir -p "$checkout/site" "$checkout/tests"
+cp "$ROOT/site/package.json" "$ROOT/site/package-lock.json" "$checkout/site/"
+cp -R "$ROOT/tests/fixtures" "$checkout/tests/fixtures"
+cd "$checkout" || exit 1
+for command in 'ls' 'cat site/package.json'; do
+  payload=$(jq -cn --arg command "$command" '{tool_name:"exec_command",tool_input:{command:$command}}')
+  output=$(VS_SECURITY_NPM_AUDIT=1 bash "$ROOT/scripts/auto-record.sh" --codex <<< "$payload")
+  if [[ "$command" == ls ]]; then
+    assert_contains "$output" 'Security audit evidence missing' 'root hook warns about missing security evidence once'
+  else
+    assert_eq '' "$output" 'a second read-only command does not repeat the same root audit warning'
+  fi
+done
+output=$(VS_SECURITY_NPM_AUDIT=0 VS_SECURITY_OSV=0 bash "$ROOT/scripts/vs-refresh.sh" 2>&1)
+assert_exit_code 0 "$?" "repository root refresh succeeds with parser fixtures present: $output"
+jq -e '.status == "complete" and .required == ["site/package.json"]' "$state" >/dev/null
+assert_exit_code 0 "$?" 'root refresh audits the site manifest'
+jq -e '(.files | keys) == ["site/package-lock.json", "site/package.json"]' .version-sentinel/security.json >/dev/null
+assert_exit_code 0 "$?" 'security snapshot includes the site lockfile and omits parser fixtures'
+
 python3 - "$ROOT" <<'PY'
 import json
 from pathlib import Path

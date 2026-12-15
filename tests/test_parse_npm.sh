@@ -5,7 +5,7 @@ source "$(dirname "$0")/assert.sh"
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$SCRIPT_DIR/scripts/lib/parse-manifest.sh"
 
-out=$(parse_npm "$FIXTURES/package.json" | sort)
+out=$(parse_npm "$FIXTURES/parser/manifests/package.json" | sort)
 expected=$(printf '%s\n' \
   "lodash	4.17.21" \
   "express	4.19.2" \

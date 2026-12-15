@@ -71,6 +71,21 @@ done
 output=$(printf '{}' | bash "$ROOT/scripts/session-start.sh" 2>&1); status=$?
 assert_advisory "$output" "$status" 'invalid requirements startup audit'
 assert_contains "$output" 'optional' 'startup explains optional manual audit'
+
+# The command a Codex user sees first must be one that Codex accepts.
+codex_hooks="$ROOT/hooks/codex-hooks.json"
+export CLAUDE_PLUGIN_ROOT="$ROOT"
+startup_command=$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$codex_hooks" | tr -d '\r')
+output=$(printf '{}' | bash -c "$startup_command")
+assert_contains "$output" 'Use $version-sentinel:vs-refresh' 'Codex startup leads with the skill'
+[[ "$output" != *'/vs-refresh'* ]] || _fail 'Codex startup advertises an unsupported slash command'
+
+install_command=$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[0].command' "$codex_hooks" | tr -d '\r')
+output=$(printf '%s' '{"tool_name":"exec_command","tool_input":{"command":"npm install lodash"}}' |
+  bash -c "$install_command")
+assert_contains "$output" 'Use $version-sentinel:vs-refresh' 'Codex tool warning leads with the skill'
+[[ "$output" != *'/vs-refresh'* ]] || _fail 'Codex tool warning advertises an unsupported slash command'
+
 mkdir "$VS_TMPDIR/no-tools"
 for script in detect-install-cmd auto-record; do
   output=$(PATH="$VS_TMPDIR/no-tools" /bin/bash "$ROOT/scripts/$script.sh" <<< '{}' 2>"$VS_TMPDIR/missing-tools.err"); status=$?

@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/session-start.sh\"",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/session-start.sh\" --codex",
             "timeout": 180
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/detect-manifest-edit.sh\"",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/detect-manifest-edit.sh\" --codex",
             "timeout": 180
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/detect-install-cmd.sh\"",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/detect-install-cmd.sh\" --codex",
             "timeout": 180
           }
         ]
@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/auto-record.sh\"",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/auto-record.sh\" --codex",
             "timeout": 180
           }
         ]
@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/auto-record.sh\"",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/auto-record.sh\" --codex",
             "timeout": 180
           }
         ]
